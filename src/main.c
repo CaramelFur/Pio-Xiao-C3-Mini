@@ -37,22 +37,6 @@ void app_main(void)
 {
     ESP_LOGI(TAG, "\n\n********* Audio Streaming with ESP32-C3 *********\n");
 
-    vTaskDelay(pdMS_TO_TICKS(5000));
-
-    ESP_LOGI(TAG, "=== Configuration Defines ===");
-    ESP_LOGI(TAG, "SAMPLE_RATE: %d", SAMPLE_RATE);
-    ESP_LOGI(TAG, "BITS_PER_SAMPLE_VAL: %d", BITS_PER_SAMPLE_VAL);
-    ESP_LOGI(TAG, "NUM_CHANNELS_VAL: %d", NUM_CHANNELS_VAL);
-    ESP_LOGI(TAG, "READ_DURATION_MS: %d", READ_DURATION_MS);
-    ESP_LOGI(TAG, "NUM_SAMPLES_PER_BUFFER: %d", NUM_SAMPLES_PER_BUFFER);
-    ESP_LOGI(TAG, "BYTES_PER_SECOND: %d", BYTES_PER_SECOND);
-    ESP_LOGI(TAG, "DMA_BUFFER_SIZE_BYTES: %d", DMA_BUFFER_SIZE_BYTES);
-    ESP_LOGI(TAG, "DMA_BUF_COUNT: %d", DMA_BUF_COUNT);
-    ESP_LOGI(TAG, "I2S_WS_PIN: %d", I2S_WS_PIN);
-    ESP_LOGI(TAG, "I2S_SCK_PIN: %d", I2S_SCK_PIN);
-    ESP_LOGI(TAG, "I2S_SD_PIN: %d", I2S_SD_PIN);
-    ESP_LOGI(TAG, "=============================\n");
-
     esp_err_t err = init_i2s();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to initialise I2S (err=%d)", err);
@@ -111,26 +95,8 @@ static esp_err_t init_i2s(void)
     i2s_config.use_apll = true;
     i2s_config.tx_desc_auto_clear = false;
     i2s_config.fixed_mclk = 0;
-
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(4, 3, 0)
     i2s_config.mclk_multiple = I2S_MCLK_MULTIPLE_384;
-#endif
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(4, 2, 0)
     i2s_config.bits_per_chan = I2S_BITS_PER_CHAN_DEFAULT;
-#endif
-
-// dump i2s configuration for debugging
-    ESP_LOGI(TAG, "I2S Configuration:");
-    ESP_LOGI(TAG, "mode: %d", i2s_config.mode);
-    ESP_LOGI(TAG, "sample_rate: %d", i2s_config.sample_rate);
-    ESP_LOGI(TAG, "bits_per_sample: %d", i2s_config.bits_per_sample);
-    ESP_LOGI(TAG, "channel_format: %d", i2s_config.channel_format);
-    ESP_LOGI(TAG, "communication_format: %d", i2s_config.communication_format);
-    ESP_LOGI(TAG, "dma_buf_count: %d", i2s_config.dma_buf_count);
-    ESP_LOGI(TAG, "dma_buf_len: %d", i2s_config.dma_buf_len);
-    ESP_LOGI(TAG, "mclk_multiple: %d", i2s_config.mclk_multiple);
-    ESP_LOGI(TAG, "bits_per_chan: %d", i2s_config.bits_per_chan);
-    
 
     esp_err_t err = i2s_driver_install(I2S_NUM_0, &i2s_config, 0, NULL);
     if (err != ESP_OK) {
