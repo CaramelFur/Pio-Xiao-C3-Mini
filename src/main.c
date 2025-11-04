@@ -16,9 +16,7 @@
 #include "lwip/sys.h"
 #include "lwip/netdb.h"
 
-// WiFi Configuration - FILL IN YOUR CREDENTIALS
-#define WIFI_SSID "Apple"
-#define WIFI_PASS "FDuin2Katten1Hond!"
+#include "wifi-pass.h" // Include WiFi credentials
 
 // TCP Server Configuration
 #define TCP_PORT 4444
@@ -30,20 +28,21 @@
 static const char *TAG = "i2s_streamer";
 
 // User-configurable parameters
-#define SAMPLE_RATE 16000
+#define SAMPLE_RATE 48000
 #define BITS_PER_SAMPLE_VAL 32
 
 // Fixed configuration
 #define NUM_CHANNELS_VAL 1
 #define READ_DURATION_MS 100
-#define NUM_SAMPLES_PER_BUFFER 256
+#define NUM_SAMPLES_PER_BUFFER 1024
 
 // Calculated values
 #define BYTES_PER_SECOND ((NUM_CHANNELS_VAL * SAMPLE_RATE * BITS_PER_SAMPLE_VAL) / 8)
 #define DMA_BUFFER_SIZE_BYTES ((BYTES_PER_SECOND * READ_DURATION_MS) / 1000)
-#define DMA_BUF_COUNT 8
+#define DMA_BUF_COUNT 16
 
 DMA_ATTR static uint8_t s_dma_copy_buffer[DMA_BUFFER_SIZE_BYTES];
+DMA_ATTR static int16_t s_converted_buffer_16[DMA_BUFFER_SIZE_BYTES / 4];
 
 static int client_socket = -1;
 static bool wifi_connected = false;
@@ -53,6 +52,60 @@ static esp_err_t init_i2s(void);
 static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data);
 static void wifi_init_sta(void);
 static void tcp_server_task(void *pvParameters);
+
+static void send_wav_header(int socket)
+{
+  uint8_t wav_header[44];
+  uint32_t data_size = 0xFFFFFFFF;
+  uint32_t file_size = 0xFFFFFFFF;
+  uint16_t audio_format = 1;
+  uint16_t num_channels = NUM_CHANNELS_VAL;
+  uint32_t sample_rate = SAMPLE_RATE;
+  uint16_t bits_per_sample = 16;
+  uint32_t byte_rate = sample_rate * num_channels * (bits_per_sample / 8);
+  uint16_t block_align = num_channels * (bits_per_sample / 8);
+  
+  memcpy(&wav_header[0], "RIFF", 4);
+  memcpy(&wav_header[4], &file_size, 4);
+  memcpy(&wav_header[8], "WAVE", 4);
+  memcpy(&wav_header[12], "fmt ", 4);
+  uint32_t fmt_size = 16;
+  memcpy(&wav_header[16], &fmt_size, 4);
+  memcpy(&wav_header[20], &audio_format, 2);
+  memcpy(&wav_header[22], &num_channels, 2);
+  memcpy(&wav_header[24], &sample_rate, 4);
+  memcpy(&wav_header[28], &byte_rate, 4);
+  memcpy(&wav_header[32], &block_align, 2);
+  memcpy(&wav_header[34], &bits_per_sample, 2);
+  memcpy(&wav_header[36], "data", 4);
+  memcpy(&wav_header[40], &data_size, 4);
+  
+  send(socket, wav_header, 44, 0);
+}
+
+static size_t convert_24bit_to_16bit(const uint8_t *input, int16_t *output, size_t input_bytes)
+{
+  size_t num_samples = input_bytes / 4;
+  
+  for (size_t i = 0; i < num_samples; i++)
+  {
+    uint8_t byte0 = input[i * 4 + 1];
+    uint8_t byte1 = input[i * 4 + 2];
+    uint8_t byte2 = input[i * 4 + 3];
+    
+    int32_t value = (byte0) | (byte1 << 8) | (byte2 << 16);
+    
+    if (value & 0x800000)
+    {
+      value |= 0xFF000000;
+    }
+    
+    int32_t shifted = value >> 8;
+    output[i] = (int16_t)shifted;
+  }
+  
+  return num_samples;
+}
 
 void app_main(void)
 {
@@ -113,14 +166,6 @@ static void audio_recording_task(void *arg)
     return;
   }
 
-  // dump the first read buffer for 64 bytes
-  ESP_LOGI(TAG, "First 64 bytes of initial I2S read:");
-  for (size_t i = 0; i < 64 && i < num_bytes_read; i++)
-  {
-    printf("%02X ", s_dma_copy_buffer[i]);
-  }
-  printf("\n");
-
   ESP_LOGI(TAG, "Streaming audio continuously...");
 
   while (true)
@@ -132,14 +177,15 @@ static void audio_recording_task(void *arg)
       continue;
     }
 
-    // If we have a connected client, send the data
+    size_t num_samples = convert_24bit_to_16bit(s_dma_copy_buffer, s_converted_buffer_16, num_bytes_read);
+
     if (client_socket >= 0)
     {
-      int to_write = num_bytes_read;
+      int to_write = num_samples * sizeof(int16_t);
       int written = 0;
       while (to_write > 0)
       {
-        int sent = send(client_socket, s_dma_copy_buffer + written, to_write, 0);
+        int sent = send(client_socket, ((uint8_t *)s_converted_buffer_16) + written, to_write, 0);
         if (sent < 0)
         {
           ESP_LOGE(TAG, "Error occurred during sending: errno %d", errno);
@@ -317,6 +363,10 @@ static void tcp_server_task(void *pvParameters)
 
     // Set the new client
     client_socket = sock;
+    
+    // Send WAV header
+    ESP_LOGI(TAG, "Sending WAV header to client");
+    send_wav_header(client_socket);
 
     // Wait for the client to disconnect (detected in audio_recording_task)
     while (client_socket >= 0)
